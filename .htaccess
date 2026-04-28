@@ -1,0 +1,23 @@
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /firecrm/
+
+    # Route /go/{slug} to bridge page
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^go/([^/]+)/?$ public/go/index.php?slug=$1 [L,QSA]
+</IfModule>
+
+# Block access to source code
+<FilesMatch "\.(php|sql)$">
+    <IfModule mod_authz_core.c>
+        # Apache 2.4+
+    </IfModule>
+</FilesMatch>
+
+# Explicitly block access to src and config
+RewriteRule ^src/ - [F,L]
+RewriteRule ^config\.php$ - [F,L]
+RewriteRule ^schema\.sql$ - [F,L]
+RewriteRule ^seed\.sql$ - [F,L]
+RewriteRule ^deploy\.ps1$ - [F,L]
