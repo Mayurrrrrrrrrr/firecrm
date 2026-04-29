@@ -13,13 +13,24 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'OPT
     exit;
 }
 
-// Check Origin against whitelist
 $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 $isAllowedOrigin = false;
-foreach (ALLOWED_ORIGINS as $allowed) {
-    if ($origin === $allowed || rtrim($origin, '/') === rtrim($allowed, '/')) {
-        $isAllowedOrigin = true;
-        break;
+
+if ($origin !== '') {
+    try {
+        $pdo = DB::getInstance();
+        $stmt = $pdo->prepare("SELECT domain FROM client_domains WHERE is_active = 1");
+        $stmt->execute();
+        $allowedDomains = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+        foreach ($allowedDomains as $allowed) {
+            if ($origin === $allowed || rtrim($origin, '/') === rtrim($allowed, '/')) {
+                $isAllowedOrigin = true;
+                break;
+            }
+        }
+    } catch (Exception $e) {
+        // Fallback or ignore
     }
 }
 
@@ -74,7 +85,11 @@ function sanitizeUrl($url) {
     return filter_var($url, FILTER_SANITIZE_URL);
 }
 
-$pdo = DB::getInstance();
+// We already instantiated $pdo for the CORS check, but in case it wasn't instantiated:
+if (!isset($pdo)) {
+    $pdo = DB::getInstance();
+}
+$action = $data['action'];
 $action = $data['action'];
 
 if ($action === 'fingerprint') {

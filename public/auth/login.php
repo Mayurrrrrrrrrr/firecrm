@@ -4,7 +4,9 @@ require_once __DIR__ . '/../../src/Auth.php';
 // Redirect if already logged in
 if (Auth::isLoggedIn()) {
     $user = Auth::getCurrentUser();
-    if ($user['role'] === 'lead') {
+    if ($user['role'] === 'admin') {
+        header("Location: " . APP_URL . "/public/admin/index.php");
+    } elseif ($user['role'] === 'lead') {
         header("Location: " . APP_URL . "/public/dashboard/index.php");
     } else {
         header("Location: " . APP_URL . "/public/panel/index.php");
@@ -19,7 +21,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (Auth::login($email, $password)) {
         $user = Auth::getCurrentUser();
-        if ($user['role'] === 'lead') {
+        if ($user['role'] === 'admin') {
+            header("Location: " . APP_URL . "/public/admin/index.php");
+        } elseif ($user['role'] === 'lead') {
             header("Location: " . APP_URL . "/public/dashboard/index.php");
         } else {
             header("Location: " . APP_URL . "/public/panel/index.php");

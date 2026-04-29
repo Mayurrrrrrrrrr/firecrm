@@ -107,7 +107,9 @@ class Auth {
 
         if ($role !== null && $_SESSION['user_role'] !== $role) {
             // Redirect based on their actual role if they don't match the required role
-            if ($_SESSION['user_role'] === 'lead') {
+            if ($_SESSION['user_role'] === 'admin') {
+                header("Location: " . APP_URL . "/public/admin/index.php");
+            } elseif ($_SESSION['user_role'] === 'lead') {
                 header("Location: " . APP_URL . "/public/dashboard/index.php");
             } else {
                 header("Location: " . APP_URL . "/public/panel/index.php");
