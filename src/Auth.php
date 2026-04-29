@@ -17,6 +17,35 @@ class Auth {
     }
 
     /**
+     * Generate and store a CSRF token
+     * 
+     * @return string
+     */
+    public static function generateCsrfToken(): string {
+        self::initSession();
+        if (empty($_SESSION['csrf_token'])) {
+            $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        }
+        return $_SESSION['csrf_token'];
+    }
+
+    /**
+     * Verify a CSRF token
+     * 
+     * @param string $token
+     * @return bool
+     */
+    public static function verifyCsrfToken(string $token): bool {
+        self::initSession();
+        if (empty($_SESSION['csrf_token']) || !hash_equals($_SESSION['csrf_token'], $token)) {
+            return false;
+        }
+        // Regenerate token after successful verification to prevent reuse
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+        return true;
+    }
+
+    /**
      * Attempt to log in a user
      * 
      * @param string $email

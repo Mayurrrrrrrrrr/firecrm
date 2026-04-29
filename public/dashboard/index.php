@@ -88,6 +88,29 @@ $execs = $execsStmt->fetchAll();
                 </div>
             </div>
 
+            <!-- Live Feed Panel -->
+            <div class="card" style="margin-bottom: 2rem;">
+                <h2 style="display:flex; justify-content:space-between; align-items:center;">
+                    Live Activity Feed <span id="live_status" style="font-size:0.5em; color:#25D366;">● Live</span>
+                </h2>
+                <div class="table-container" style="max-height: 300px; overflow-y: auto;">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Exec</th>
+                                <th>Link</th>
+                                <th>Location</th>
+                                <th>Device</th>
+                                <th>Time</th>
+                            </tr>
+                        </thead>
+                        <tbody id="live_feed_body">
+                            <tr><td colspan="5" style="text-align:center;">Loading live feed...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
             <h2>Executives Performance (Last 7 Days)</h2>
             <div class="table-container">
                 <table class="sortable">
@@ -124,6 +147,40 @@ $execs = $execsStmt->fetchAll();
             </div>
         </main>
     </div>
+
+    <script>
+        function loadLiveFeed() {
+            fetch('<?= APP_URL ?>/public/api/live_feed.php')
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success && data.feed) {
+                        const tbody = document.getElementById('live_feed_body');
+                        tbody.innerHTML = '';
+                        data.feed.forEach((item, index) => {
+                            const tr = document.createElement('tr');
+                            if (index === 0) tr.classList.add('pulse'); // Highlight newest row
+                            
+                            const deviceIcon = item.device_type.toLowerCase().includes('mobile') ? '📱' : '💻';
+                            
+                            tr.innerHTML = `
+                                <td>${item.exec_name}</td>
+                                <td>${item.link_label}</td>
+                                <td>${item.city}</td>
+                                <td>${deviceIcon} ${item.browser}</td>
+                                <td>${item.time_ago}</td>
+                            `;
+                            tbody.appendChild(tr);
+                        });
+                    }
+                })
+                .catch(err => console.error('Live feed error:', err));
+        }
+
+        // Initial load
+        loadLiveFeed();
+        // Refresh every 30 seconds
+        setInterval(loadLiveFeed, 30000);
+    </script>
     <script src="<?= APP_URL ?>/public/assets/app.js"></script>
 </body>
 </html>

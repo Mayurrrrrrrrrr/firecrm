@@ -5,41 +5,9 @@ Auth::requireRole('lead');
 
 $pdo = DB::getInstance();
 
-$filterUserId = (int)($_GET['exec_id'] ?? 0);
-
 // Get execs for dropdown
 $execs = $pdo->query("SELECT id, name FROM users WHERE role = 'exec'")->fetchAll();
 
-$query = "
-    SELECT DATE(c.clicked_at) as date, COUNT(c.id) as count 
-    FROM clicks c
-    JOIN links l ON c.link_id = l.id
-    WHERE c.clicked_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)
-";
-$params = [];
-
-if ($filterUserId) {
-    $query .= " AND l.user_id = ?";
-    $params[] = $filterUserId;
-}
-
-$query .= " GROUP BY DATE(c.clicked_at) ORDER BY date ASC";
-$stmt = $pdo->prepare($query);
-$stmt->execute($params);
-$timelineData = $stmt->fetchAll();
-
-// Fill missing days with 0
-$chartData = [];
-for ($i = 29; $i >= 0; $i--) {
-    $date = date('Y-m-d', strtotime("-$i days"));
-    $chartData[$date] = 0;
-}
-foreach ($timelineData as $row) {
-    $chartData[$row['date']] = (int)$row['count'];
-}
-
-$chartLabels = json_encode(array_keys($chartData));
-$chartValues = json_encode(array_values($chartData));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -65,8 +33,11 @@ $chartValues = json_encode(array_values($chartData));
         .filter-bar {
             margin-bottom: 1rem;
             padding: 1rem;
-            background: #fff;
+            background: #1a1a2e;
             border-radius: 8px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
         }
     </style>
 </head>
@@ -88,43 +59,59 @@ $chartValues = json_encode(array_values($chartData));
             </header>
 
             <div class="filter-bar">
-                <form method="GET" action="">
-                    <label>Filter by Executive:</label>
-                    <select name="exec_id" onchange="this.form.submit()" style="padding:0.5rem; margin-left:1rem; border-radius:4px; border:1px solid #ccc;">
-                        <option value="">-- All Executives --</option>
+                <div>
+                    <label>Executive:</label>
+                    <select id="execFilter" onchange="loadChart()" style="padding:0.5rem; border-radius:4px; background:#2a2a3c; color:white; border:1px solid #444;">
+                        <option value="all">-- All --</option>
                         <?php foreach ($execs as $ex): ?>
-                            <option value="<?= $ex['id'] ?>" <?= $ex['id'] == $filterUserId ? 'selected' : '' ?>>
-                                <?= htmlspecialchars($ex['name']) ?>
-                            </option>
+                            <option value="<?= $ex['id'] ?>"><?= htmlspecialchars($ex['name']) ?></option>
                         <?php endforeach; ?>
                     </select>
-                </form>
+                </div>
             </div>
 
             <div class="chart-container">
                 <canvas id="timelineChart"></canvas>
             </div>
+            
+            <div style="text-align:center; color:#aaa; font-size:0.9em; margin-top:10px;">
+                <span style="display:inline-block; width:12px; height:12px; background:#e94560; border-radius:50%; margin-right:5px;"></span> Total Clicks
+                <span style="display:inline-block; width:12px; height:12px; background:#25D366; border-radius:50%; margin-right:5px; margin-left:15px;"></span> Unique Visitors
+            </div>
         </main>
     </div>
 
     <script>
-    // Vanilla JS Line Chart implementation
-    const labels = <?= $chartLabels ?>;
-    const values = <?= $chartValues ?>;
-    
-    const canvas = document.getElementById('timelineChart');
-    if (canvas && labels.length > 0) {
+    let currentChartContext = null;
+
+    function loadChart() {
+        const execId = document.getElementById('execFilter').value;
+        fetch(`<?= APP_URL ?>/public/api/chart_data.php?range=30&user_id=${execId}`)
+            .then(res => res.json())
+            .then(data => {
+                if(data.success) {
+                    drawChart(data.labels, data.clicks, data.uniques);
+                }
+            })
+            .catch(err => console.error("Error loading chart:", err));
+    }
+
+    function drawChart(labels, clicks, uniques) {
+        const canvas = document.getElementById('timelineChart');
+        if (!canvas) return;
+        
         const ctx = canvas.getContext('2d');
         const padding = 40;
         const width = canvas.offsetWidth;
         const height = canvas.offsetHeight;
         
-        // Handle high DPI
+        // Reset scale/clear
         canvas.width = width * window.devicePixelRatio;
         canvas.height = height * window.devicePixelRatio;
         ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+        ctx.clearRect(0, 0, width, height);
         
-        const maxValue = Math.max(...values, 10);
+        const maxClick = Math.max(...clicks, ...uniques, 10);
         const xStep = (width - padding * 2) / (labels.length - 1);
         
         // Draw grid
@@ -137,38 +124,51 @@ $chartValues = json_encode(array_values($chartData));
         }
         ctx.stroke();
         
-        // Draw line
-        ctx.beginPath();
-        ctx.strokeStyle = '#e94560';
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        
-        values.forEach((val, i) => {
-            const x = padding + i * xStep;
-            const y = height - padding - ((val / maxValue) * (height - padding * 2));
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-        
-        // Draw points
-        ctx.fillStyle = '#1a1a2e';
-        values.forEach((val, i) => {
-            const x = padding + i * xStep;
-            const y = height - padding - ((val / maxValue) * (height - padding * 2));
+        // Helper to draw a line
+        const drawLine = (values, color) => {
             ctx.beginPath();
-            ctx.arc(x, y, 4, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 3;
+            ctx.lineJoin = 'round';
             
-            // X-axis label (only every 5 days for readability)
+            values.forEach((val, i) => {
+                const x = padding + i * xStep;
+                const y = height - padding - ((val / maxClick) * (height - padding * 2));
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+            
+            // Draw points
+            ctx.fillStyle = '#1a1a2e';
+            values.forEach((val, i) => {
+                const x = padding + i * xStep;
+                const y = height - padding - ((val / maxClick) * (height - padding * 2));
+                ctx.beginPath();
+                ctx.arc(x, y, 4, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        };
+
+        // Draw the two lines
+        drawLine(clicks, '#e94560'); // Total clicks (Red)
+        drawLine(uniques, '#25D366'); // Unique visitors (Green)
+
+        // Draw X-axis labels (every 5 days)
+        ctx.fillStyle = '#1a1a2e';
+        labels.forEach((label, i) => {
             if (i % 5 === 0 || i === labels.length - 1) {
+                const x = padding + i * xStep;
                 ctx.font = '10px sans-serif';
                 ctx.textAlign = 'center';
-                const dateParts = labels[i].split('-');
+                const dateParts = label.split('-');
                 ctx.fillText(dateParts[1]+'/'+dateParts[2], x, height - padding + 15);
             }
         });
     }
+
+    // Initial load
+    loadChart();
     </script>
     <script src="<?= APP_URL ?>/public/assets/app.js"></script>
 </body>

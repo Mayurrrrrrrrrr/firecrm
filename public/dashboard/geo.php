@@ -5,18 +5,44 @@ Auth::requireRole('lead');
 
 $pdo = DB::getInstance();
 
-$stmt = $pdo->query("
-    SELECT city, COUNT(id) as count 
-    FROM clicks 
-    WHERE city IS NOT NULL AND city != '' 
-    GROUP BY city 
-    ORDER BY count DESC 
-    LIMIT 10
-");
+$filterUserId = (int)($_GET['exec_id'] ?? 0);
+$dateRange = $_GET['range'] ?? '30';
+
+// Get execs for dropdown
+$execs = $pdo->query("SELECT id, name FROM users WHERE role = 'exec'")->fetchAll();
+
+$query = "
+    SELECT city, region, COUNT(c.id) as count 
+    FROM clicks c
+    JOIN links l ON c.link_id = l.id
+    WHERE c.city IS NOT NULL AND c.city != '' 
+";
+$params = [];
+
+if ($filterUserId) {
+    $query .= " AND l.user_id = ?";
+    $params[] = $filterUserId;
+}
+
+if ($dateRange === 'today') {
+    $query .= " AND DATE(c.clicked_at) = CURDATE()";
+} elseif ($dateRange === '7') {
+    $query .= " AND c.clicked_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)";
+} else {
+    $query .= " AND c.clicked_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)";
+}
+
+$query .= " GROUP BY city, region ORDER BY count DESC LIMIT 15";
+
+$stmt = $pdo->prepare($query);
+$stmt->execute($params);
 $geoData = $stmt->fetchAll();
 
-$chartLabels = json_encode(array_column($geoData, 'city'));
-$chartValues = json_encode(array_column($geoData, 'count'));
+$totalClicks = 0;
+foreach ($geoData as $row) {
+    $totalClicks += $row['count'];
+}
+
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -26,18 +52,26 @@ $chartValues = json_encode(array_column($geoData, 'count'));
     <title>Geo Insights - FireCRM</title>
     <link rel="stylesheet" href="<?= APP_URL ?>/public/assets/style.css">
     <style>
-        .chart-container {
+        .css-bar-container {
             width: 100%;
-            height: 400px;
-            margin-bottom: 2rem;
-            position: relative;
+            background: #2a2a3c;
+            height: 12px;
+            border-radius: 6px;
+            overflow: hidden;
+            margin-top: 5px;
         }
-        canvas {
-            background: #fff;
-            border-radius: 8px;
-            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
-            width: 100%;
+        .css-bar-fill {
             height: 100%;
+            background: #e94560;
+        }
+        .filter-bar {
+            margin-bottom: 1rem;
+            padding: 1rem;
+            background: #1a1a2e;
+            border-radius: 8px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
         }
     </style>
 </head>
@@ -58,83 +92,70 @@ $chartValues = json_encode(array_column($geoData, 'count'));
                 <h1>Geographic Insights</h1>
             </header>
 
-            <div class="chart-container">
-                <canvas id="geoChart"></canvas>
+            <div class="filter-bar">
+                <form method="GET" action="" style="display:flex; gap:15px; width:100%;">
+                    <div>
+                        <label>Date Range:</label>
+                        <select name="range" onchange="this.form.submit()" style="padding:0.5rem; border-radius:4px; background:#2a2a3c; color:white; border:1px solid #444;">
+                            <option value="today" <?= $dateRange === 'today' ? 'selected' : '' ?>>Today</option>
+                            <option value="7" <?= $dateRange === '7' ? 'selected' : '' ?>>Last 7 Days</option>
+                            <option value="30" <?= $dateRange === '30' ? 'selected' : '' ?>>Last 30 Days</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label>Executive:</label>
+                        <select name="exec_id" onchange="this.form.submit()" style="padding:0.5rem; border-radius:4px; background:#2a2a3c; color:white; border:1px solid #444;">
+                            <option value="">-- All --</option>
+                            <?php foreach ($execs as $ex): ?>
+                                <option value="<?= $ex['id'] ?>" <?= $ex['id'] == $filterUserId ? 'selected' : '' ?>>
+                                    <?= htmlspecialchars($ex['name']) ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                </form>
             </div>
 
-            <h2>Top Cities</h2>
-            <div class="table-container">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>City</th>
-                            <th>Clicks</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($geoData as $row): ?>
-                        <tr>
-                            <td><?= htmlspecialchars($row['city']) ?></td>
-                            <td><?= $row['count'] ?></td>
-                        </tr>
-                        <?php endforeach; ?>
-                        <?php if (empty($geoData)): ?>
-                        <tr><td colspan="2">No geo data available yet.</td></tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
+            <div class="card">
+                <h2>Top Regions</h2>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 30%;">City & Region</th>
+                                <th style="width: 15%;">Clicks</th>
+                                <th style="width: 15%;">% of Total</th>
+                                <th style="width: 40%;">Distribution</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($geoData as $row): ?>
+                            <?php 
+                                $pct = $totalClicks > 0 ? round(($row['count'] / $totalClicks) * 100, 1) : 0; 
+                            ?>
+                            <tr>
+                                <td>
+                                    <strong><?= htmlspecialchars($row['city']) ?></strong><br>
+                                    <span style="font-size:0.8em; color:#aaa;"><?= htmlspecialchars($row['region']) ?></span>
+                                </td>
+                                <td><?= $row['count'] ?></td>
+                                <td><?= $pct ?>%</td>
+                                <td>
+                                    <div class="css-bar-container">
+                                        <div class="css-bar-fill" style="width: <?= $pct ?>%;"></div>
+                                    </div>
+                                </td>
+                            </tr>
+                            <?php endforeach; ?>
+                            <?php if (empty($geoData)): ?>
+                            <tr><td colspan="4" style="text-align:center;">No geo data available for this selection.</td></tr>
+                            <?php endif; ?>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </main>
     </div>
-    
-    <script>
-    // Vanilla JS Bar Chart implementation
-    const labels = <?= $chartLabels ?>;
-    const values = <?= $chartValues ?>;
-    
-    const canvas = document.getElementById('geoChart');
-    if (canvas && labels.length > 0) {
-        const ctx = canvas.getContext('2d');
-        const padding = 40;
-        const width = canvas.offsetWidth;
-        const height = canvas.offsetHeight;
-        
-        // Handle high DPI
-        canvas.width = width * window.devicePixelRatio;
-        canvas.height = height * window.devicePixelRatio;
-        ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-        
-        const maxValue = Math.max(...values, 10);
-        const barWidth = (width - padding * 2) / labels.length - 10;
-        
-        ctx.fillStyle = '#1a1a2e';
-        ctx.font = '12px Inter, sans-serif';
-        
-        // Draw bars
-        values.forEach((val, i) => {
-            const barHeight = (val / maxValue) * (height - padding * 2);
-            const x = padding + i * (barWidth + 10);
-            const y = height - padding - barHeight;
-            
-            // Bar
-            ctx.fillStyle = '#e94560';
-            ctx.fillRect(x, y, barWidth, barHeight);
-            
-            // Label
-            ctx.fillStyle = '#1a1a2e';
-            ctx.textAlign = 'center';
-            ctx.fillText(labels[i].substring(0, 10), x + barWidth/2, height - padding + 15);
-            ctx.fillText(val, x + barWidth/2, y - 5);
-        });
-        
-        // Axis line
-        ctx.beginPath();
-        ctx.moveTo(padding, height - padding);
-        ctx.lineTo(width - padding, height - padding);
-        ctx.strokeStyle = '#ccc';
-        ctx.stroke();
-    }
-    </script>
     <script src="<?= APP_URL ?>/public/assets/app.js"></script>
 </body>
 </html>

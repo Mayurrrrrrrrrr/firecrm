@@ -1,113 +1,72 @@
-/**
- * FireCRM On-Site Tracking Snippet
- */
 (function() {
-    var config = {
-        beaconUrl: 'http://80.225.237.21/firecrm/public/t/beacon.php',
-        heartbeatInterval: 10000 // 10 seconds
-    };
+  'use strict';
 
-    // Helper: Read query param
-    function getQueryParam(name) {
-        var match = RegExp('[?&]' + name + '=([^&]*)').exec(window.location.search);
-        return match && decodeURIComponent(match[1].replace(/\+/g, ' '));
+  // 1. Visitor ID: read from localStorage, fallback to cookie, fallback to generate
+  function getOrCreateVid() {
+    var vid = localStorage.getItem('_vid');
+    if (!vid) {
+      // try reading from cookie
+      var match = document.cookie.match(/_vid=([^;]+)/);
+      vid = match ? match[1] : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+        var r = Math.random() * 16 | 0;
+        return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+      });
+      localStorage.setItem('_vid', vid);
+      document.cookie = '_vid=' + vid + ';max-age=31536000;path=/;SameSite=Lax';
     }
+    return vid;
+  }
 
-    // Helper: Get or Generate UUID
-    function getVisitorId() {
-        var vid = localStorage.getItem('_vid');
-        if (!vid) {
-            // Check cookie
-            var match = document.cookie.match(new RegExp('(^| )_vid=([^;]+)'));
-            if (match) vid = match[2];
-        }
-        if (!vid) {
-            // Generate pseudo UUID
-            vid = 'v_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
-        }
-        localStorage.setItem('_vid', vid);
-        document.cookie = "_vid=" + vid + "; path=/; max-age=31536000";
-        return vid;
-    }
+  // 2. Read tid from URL query string
+  function getTid() {
+    var params = new URLSearchParams(window.location.search);
+    return params.get('tid') || '';
+  }
 
-    var tid = getQueryParam('tid') || '';
-    var vid = getVisitorId();
-    var pvid = null;
-    var startTime = Date.now();
-    var maxScroll = 0;
+  // 3. Track scroll depth (0-100%)
+  var maxScroll = 0;
+  function getScrollDepth() {
+    var scrollTop = window.scrollY || document.documentElement.scrollTop;
+    var docHeight = document.documentElement.scrollHeight - window.innerHeight;
+    var pct = docHeight > 0 ? Math.round((scrollTop / docHeight) * 100) : 0;
+    maxScroll = Math.max(maxScroll, pct);
+    return maxScroll;
+  }
+  window.addEventListener('scroll', getScrollDepth, { passive: true });
 
-    // Track max scroll depth
-    window.addEventListener('scroll', function() {
-        var h = document.documentElement;
-        var b = document.body;
-        var st = 'scrollTop', sh = 'scrollHeight';
-        var pct = Math.round((h[st]||b[st]) / ((h[sh]||b[sh]) - h.clientHeight) * 100);
-        if (pct > maxScroll) maxScroll = pct > 100 ? 100 : pct;
+  // 4. Send beacon
+  var BEACON_URL = '{BEACON_URL}'; // replaced by PHP when pixel.js is served
+  var startTime = Date.now();
+  var vid = getOrCreateVid();
+  var tid = getTid();
+
+  function sendPing(action) {
+    if (!navigator.sendBeacon) return;
+    var payload = JSON.stringify({
+      action: action,
+      tid: tid,
+      visitor_id: vid,
+      page_url: window.location.href,
+      page_title: document.title,
+      time_spent_seconds: Math.round((Date.now() - startTime) / 1000),
+      scroll_depth_pct: getScrollDepth(),
+      referrer: document.referrer
     });
+    navigator.sendBeacon(BEACON_URL, new Blob([payload], { type: 'application/json' }));
+  }
 
-    // Send payload using beacon API or XHR
-    function sendPayload(payload, callback) {
-        if (navigator.sendBeacon) {
-            // sendBeacon returns true if queued successfully, but doesn't handle responses
-            // For pageview we need the response to get pvid, so we use XHR for pageview
-            if (payload.action === 'pageview') {
-                var xhr = new XMLHttpRequest();
-                xhr.open('POST', config.beaconUrl, true);
-                xhr.setRequestHeader('Content-Type', 'application/json');
-                xhr.onload = function() {
-                    if (xhr.status === 200 && callback) {
-                        try {
-                            var res = JSON.parse(xhr.responseText);
-                            callback(res);
-                        } catch(e){}
-                    }
-                };
-                xhr.send(JSON.stringify(payload));
-            } else {
-                navigator.sendBeacon(config.beaconUrl, JSON.stringify(payload));
-            }
-        } else {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', config.beaconUrl, true);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.send(JSON.stringify(payload));
-        }
+  // 5. Initial pageview ping
+  sendPing('pageview');
+
+  // 6. Heartbeat every 10 seconds
+  var heartbeatInterval = setInterval(function() { sendPing('heartbeat'); }, 10000);
+
+  // 7. Final ping on page leave
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'hidden') {
+      clearInterval(heartbeatInterval);
+      sendPing('final');
     }
+  });
 
-    // 1. Initial Pageview
-    var pvPayload = {
-        action: 'pageview',
-        tid: tid,
-        visitor_id: vid,
-        url: window.location.href,
-        title: document.title,
-        referrer: document.referrer
-    };
-
-    sendPayload(pvPayload, function(res) {
-        if (res && res.pvid) {
-            pvid = res.pvid;
-        }
-    });
-
-    // 2. Heartbeat Ping
-    function sendHeartbeat() {
-        if (!pvid) return;
-        var timeSpent = Math.floor((Date.now() - startTime) / 1000);
-        sendPayload({
-            action: 'heartbeat',
-            pvid: pvid,
-            time_spent: timeSpent,
-            scroll_depth: maxScroll
-        });
-    }
-
-    setInterval(sendHeartbeat, config.heartbeatInterval);
-
-    // 3. Final Ping on exit
-    document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'hidden') {
-            sendHeartbeat();
-        }
-    });
 })();

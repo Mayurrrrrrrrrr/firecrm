@@ -2,3 +2,5 @@
 *.ps1
 .vscode/
 .idea/
+config.php
+seed.sql

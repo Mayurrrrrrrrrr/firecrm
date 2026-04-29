@@ -6,12 +6,11 @@ Auth::requireRole();
 
 $user = Auth::getCurrentUser();
 $pdo = DB::getInstance();
-Auth::initSession(); // For flash messages
+Auth::initSession();
 
 // Handle form submission
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Basic CSRF
-    if (!isset($_POST['csrf_token']) || $_POST['csrf_token'] !== $_SESSION['csrf_token']) {
+    if (!isset($_POST['csrf_token']) || !Auth::verifyCsrfToken($_POST['csrf_token'])) {
         die("CSRF Token validation failed.");
     }
 
@@ -34,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+$csrf_token = Auth::generateCsrfToken();
 
 // Fetch all links for this user
 $stmt = $pdo->prepare("
@@ -84,7 +83,7 @@ $links = $stmt->fetchAll();
             <div class="card">
                 <h2>Create New Link</h2>
                 <form method="POST" action="">
-                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                    <input type="hidden" name="csrf_token" value="<?= $csrf_token ?>">
                     <input type="hidden" name="action" value="create">
                     <div class="form-row">
                         <div class="form-group">
@@ -117,6 +116,7 @@ $links = $stmt->fetchAll();
                     </thead>
                     <tbody>
                         <?php foreach ($links as $link): ?>
+                        <?php $shortUrl = APP_URL . "/go/" . $link['slug']; ?>
                         <tr>
                             <td>
                                 <a href="activity.php?link_id=<?= $link['id'] ?>">
@@ -124,10 +124,14 @@ $links = $stmt->fetchAll();
                                 </a>
                             </td>
                             <td>
-                                <div class="short-url-box">
-                                    <input type="text" readonly value="<?= APP_URL ?>/go/<?= $link['slug'] ?>" id="url_<?= $link['id'] ?>">
+                                <div class="short-url-box" style="margin-bottom: 5px;">
+                                    <input type="text" readonly value="<?= $shortUrl ?>" id="url_<?= $link['id'] ?>">
                                     <button class="btn-small" onclick="copyToClipboard('url_<?= $link['id'] ?>')">Copy</button>
                                 </div>
+                                <a href="https://wa.me/?text=<?= urlencode("Hi! Please find the property details here: " . $shortUrl) ?>" 
+                                   target="_blank" class="btn-small success" style="background-color: #25D366; color: white; border: none; font-size: 0.8em; padding: 4px 8px;">
+                                   Share on WhatsApp
+                                </a>
                             </td>
                             <td><?= $link['click_count'] ?></td>
                             <td><?= $link['last_clicked'] ?: 'Never' ?></td>
@@ -136,7 +140,7 @@ $links = $stmt->fetchAll();
                             </td>
                             <td>
                                 <form method="POST" action="" style="display:inline;">
-                                    <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                                    <input type="hidden" name="csrf_token" value="<?= $csrf_token ?>">
                                     <input type="hidden" name="action" value="toggle">
                                     <input type="hidden" name="link_id" value="<?= $link['id'] ?>">
                                     <button type="submit" class="btn-small secondary"><?= $link['is_active'] ? 'Disable' : 'Enable' ?></button>
